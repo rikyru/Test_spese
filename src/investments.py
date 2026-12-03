@@ -340,3 +340,17 @@ def add_sale(dm, account, yahoo, qty, proceeds, date, to_account=None):
                         tag='investimento', source='investment_sell')
     align_ledger(dm, account, date, total, f"Vendita {pos['name']} ({gain:+.2f}€ realizzati)")
     return {'qty': qty, 'cost_sold': cost_sold, 'gain': gain, 'name': pos['name']}
+
+
+def already_bought(dm, account, name, yahoo, amount, date):
+    """Acquisto probabilmente già registrato (per evitare doppi click/doppi invii):
+    'transfer' se c'è già un trasferimento 'Acquisto <nome>' con stesso importo e
+    data, 'snapshot' se la fotografia di quel giorno contiene già il titolo; None se no."""
+    n = dm.con.execute("SELECT count(*) FROM transactions WHERE source_file = 'investment_buy' AND account = ? "
+                       "AND date = ? AND description = ? AND round(amount, 2) = ?",
+                       [account, date, f"Acquisto {name}", round(float(amount), 2)]).fetchone()[0]
+    if n:
+        return 'transfer'
+    n = dm.con.execute("SELECT count(*) FROM investment_snapshots WHERE account = ? AND snapshot_date = ? "
+                       "AND yahoo = ?", [account, date, yahoo]).fetchone()[0]
+    return 'snapshot' if n else None

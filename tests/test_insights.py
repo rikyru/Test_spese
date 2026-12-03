@@ -218,3 +218,17 @@ def test_add_sale_then_buy_with_cash(dm):
         add_sale(dm, acc, 'SGM.DE', 5, 10.0, d1)
     with pytest.raises(ValueError):
         add_sale(dm, acc, 'SGM.DE', 0.1, 5.0, d0)
+
+
+def test_already_bought_blocks_double_registration(dm):
+    import datetime
+    from src.investments import add_purchase, already_bought
+    acc = 'Investimenti Revolut'
+    d = datetime.date(2026, 12, 3)
+    dm.save_investment_snapshot(datetime.date(2026, 11, 24), acc, [
+        {'name': 'Liquidità', 'value': 2.0, 'cost': 2.0, 'is_cash': True, 'currency': 'EUR'}])
+    assert already_bought(dm, acc, 'SpaceX', 'SPCX', 50.0, d) is None
+    add_purchase(dm, acc, 'SpaceX', 'SPCX', 50.0, d, from_account='Portafoglio', price_eur=129.0)
+    assert already_bought(dm, acc, 'SpaceX', 'SPCX', 50.0, d) == 'transfer'
+    assert already_bought(dm, acc, 'SpaceX', 'SPCX', 20.0, d) == 'snapshot'
+    assert already_bought(dm, acc, 'SpaceX', 'SPCX', 50.0, datetime.date(2026, 12, 4)) is None

@@ -9,7 +9,8 @@ import plotly.graph_objects as go
 from src.utils import INVESTMENT_ACCOUNTS, INVESTMENT_CATEGORY, VIRTUAL_ACCOUNTS
 from src.metrics import avg_monthly
 from src.investments import (parse_revolut_screenshot, reconcile_with_total, guess_yahoo, implied_cost,
-                             live_portfolio, pac_projection, search_ticker, price_in_eur, add_purchase, add_sale)
+                             live_portfolio, pac_projection, search_ticker, price_in_eur, add_purchase, add_sale,
+                             already_bought)
 
 ACCOUNT = sorted(INVESTMENT_ACCOUNTS)[0]
 SINGLE_STOCK_LIMIT = 30   # % del portafoglio oltre cui un singolo titolo è "concentrazione"
@@ -124,7 +125,14 @@ def _purchase_form(dm, pf):
         q_eff = qty or ((amount / p_eur) if p_eur else None)
         if q_eff:
             st.caption(f"Verranno registrate {q_eff:.4f} quote di {name} per €{amount:,.2f}.")
-        if st.button("Registra acquisto", type="primary", key='buy_go', disabled=not (amount > 0 and q_eff)):
+        dup = already_bought(dm, ACCOUNT, name, yahoo, amount, d)
+        confirm = True
+        if dup:
+            st.warning(f"Hai già registrato un acquisto di {name} il {d:%d/%m/%Y}"
+                       + (f" per €{amount:,.2f}" if dup == 'transfer' else "") + ". Non registrarlo due volte.")
+            confirm = st.checkbox("È un secondo acquisto, registralo lo stesso", key='buy_dup_ok')
+        if st.button("Registra acquisto", type="primary", key='buy_go',
+                     disabled=not (amount > 0 and q_eff and confirm)):
             try:
                 add_purchase(dm, ACCOUNT, name, yahoo, amount, d,
                              from_account=None if src.startswith("Liquidità del conto") else src,
