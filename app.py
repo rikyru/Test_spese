@@ -14,6 +14,7 @@ from src.ui.tag_manager import render_tag_manager
 from src.ui.payslips import render_payslips
 from src.ui.account_closing import render_account_closing
 from src.ui.investments import render_investments
+from src.ui.quick_entry import render_quick_entry
 from src.ui.styling import apply_custom_styles
 
 st.set_page_config(page_title="Finance Dashboard", layout="wide", page_icon="💸")
@@ -82,7 +83,7 @@ if global_search:
 elif 'global_search' not in st.session_state:
     st.session_state['global_search'] = ''
 
-page = st.sidebar.radio("Sezione", ["Home", "Movimenti", "Ricorrenti", "Spese condivise", "Analisi", "Investimenti", "Buste Paga", "Chiusura conti", "Tag", "Importa", "Impostazioni"])
+page = st.sidebar.radio("Sezione", ["Home", "Inserisci", "Movimenti", "Ricorrenti", "Spese condivise", "Analisi", "Investimenti", "Buste Paga", "Chiusura conti", "Tag", "Importa", "Impostazioni"])
 
 # If there's an active search, force Transactions page
 if global_search:
@@ -281,6 +282,8 @@ with st.sidebar.expander("💾 Backup & Ripristino", expanded=False):
 
 if page == "Home":
     render_dashboard(dm)
+elif page == "Inserisci":
+    render_quick_entry(dm)
 elif page == "Movimenti":
     render_transactions(dm)
 elif page == "Ricorrenti":
