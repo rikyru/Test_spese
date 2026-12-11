@@ -293,3 +293,38 @@ def forecast_months(df, dm, months=6, today=None, typical=None, income=None, thi
     out['liquidita_min'] = start_liquidity + out['risparmio_min'].cumsum()
     out['liquidita_max'] = start_liquidity + out['risparmio_max'].cumsum()
     return out
+
+
+def backtest_months(df, months=6, today=None, thirteenth=0.0):
+    """Gli ultimi `months` mesi completi: cosa avrebbe previsto il modello delle
+    Previsioni usando SOLO i dati fino al mese prima, e cosa è successo davvero.
+    Le spese fisse (ricorrenti) si considerano note in anticipo, quindi lo scarto
+    viene da entrate e spese variabili."""
+    import datetime
+    from src.metrics import real_income, real_expenses, typical_income, typical_variable
+    today = pd.Timestamp(today or datetime.date.today()).normalize()
+    d = pd.to_datetime(df['date'])
+    last = today.to_period('M') - 1
+    rows = []
+    for i in range(months, 0, -1):
+        p = last - i + 1
+        start = p.to_timestamp()
+        before = df[d < start]
+        if before.empty:
+            continue
+        cutoff = start - pd.Timedelta(days=1)
+        med, low, high = typical_variable(before, cutoff)
+        inc_prev = typical_income(before) + (thirteenth if p.month == 12 else 0.0)
+        m = df[d.dt.to_period('M') == p]
+        exp = real_expenses(m)
+        is_rec = exp['source_file'] == 'Recurring' if 'source_file' in exp else pd.Series(False, index=exp.index)
+        fix = float(exp[is_rec]['amount'].abs().sum())
+        var = float(exp[~is_rec]['amount'].abs().sum())
+        inc = float(real_income(m)['amount'].sum())
+        prev = inc_prev - fix - med
+        real = inc - fix - var
+        rows.append({'mese': p, 'entrate_prev': inc_prev, 'entrate': inc, 'fisse': fix,
+                     'variabili_prev': med, 'variabili': var, 'variabili_low': low, 'variabili_high': high,
+                     'risparmio_prev': prev, 'risparmio_min': inc_prev - fix - high,
+                     'risparmio_max': inc_prev - fix - low, 'risparmio': real, 'scarto': real - prev})
+    return pd.DataFrame(rows)

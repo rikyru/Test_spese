@@ -17,7 +17,7 @@ from src.metrics import (
     thirteenth_estimate,
     real_income,
 )
-from src.insights import forecast_months, month_commitments, month_outlook
+from src.insights import forecast_months, month_commitments, month_outlook, backtest_months
 
 HORIZON = 6
 
@@ -36,6 +36,7 @@ def render_forecasting(df, full_df=None, data_manager=None):
 
     if data_manager is not None:
         _next_months(full, data_manager, today)
+        _past_months(full, data_manager, today)
         _planned(data_manager)
 
     # --- Per categoria ---
@@ -146,6 +147,54 @@ def _next_months(full, dm, today):
                 st.markdown(f"**{lab}**: " + ", ".join(f"{n} €{a:,.0f}" for n, a in r['voci']))
     st.caption("Spese grosse che sai già (viaggi, regali, assicurazione, bollo…)? Mettile qui sotto in "
                "**Spese in programma**: entrano nel mese giusto.")
+
+
+def _past_months(full, dm, today):
+    bt = backtest_months(full, HORIZON, today, thirteenth_estimate(dm))
+    if bt.empty:
+        return
+    st.markdown(f"#### Com'è andata: previsto vs reale (ultimi {len(bt)} mesi)")
+    st.caption("Per ogni mese, la previsione fatta con lo stesso metodo usando **solo i dati fino al mese prima**, "
+               "confrontata con quello che è successo. Le spese fisse sono note in anticipo: lo scarto viene da "
+               "entrate diverse dal solito o da spese variabili sopra/sotto un mese normale.")
+    x = [_lbl(p) for p in bt['mese']]
+    inside = ((bt['risparmio'] >= bt['risparmio_min']) & (bt['risparmio'] <= bt['risparmio_max'])).sum()
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Risparmio previsto", f"€{bt['risparmio_prev'].sum():,.0f}")
+    c2.metric("Risparmio reale", f"€{bt['risparmio'].sum():,.0f}",
+              delta=f"€{bt['scarto'].sum():+,.0f} vs previsto")
+    c3.metric("Mesi dentro l'intervallo", f"{inside} su {len(bt)}",
+              help="Mesi in cui il risparmio reale è caduto nell'intervallo previsto (spesa variabile tra 10° e 90° percentile)")
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=x, y=bt['risparmio_prev'], name='Previsto', marker_color='#90A4AE',
+                         error_y=dict(type='data', symmetric=False, array=bt['risparmio_max'] - bt['risparmio_prev'],
+                                      arrayminus=bt['risparmio_prev'] - bt['risparmio_min'], color='#607D8B')))
+    fig.add_trace(go.Bar(x=x, y=bt['risparmio'], name='Reale',
+                         marker_color=['#2E7D32' if v >= 0 else '#C62828' for v in bt['risparmio']]))
+    fig.update_layout(barmode='group', height=340, hovermode='x unified', yaxis=dict(title='Risparmio €'),
+                      legend=dict(orientation='h', yanchor='bottom', y=1.02))
+    st.plotly_chart(fig, width='stretch', key='fc_past_months')
+
+    def why(r):
+        di = r['entrate'] - r['entrate_prev']
+        dv = r['variabili_prev'] - r['variabili']
+        parts = []
+        if abs(di) >= 100:
+            parts.append(f"entrate {'+' if di > 0 else '−'}€{abs(di):,.0f}")
+        if abs(dv) >= 100:
+            parts.append(f"variabili {'−' if dv > 0 else '+'}€{abs(dv):,.0f}")
+        return ", ".join(parts) or "come previsto"
+    tbl = pd.DataFrame({
+        'Mese': x,
+        'Entrate prev./reali': bt.apply(lambda r: f"€{r['entrate_prev']:,.0f} / €{r['entrate']:,.0f}", axis=1),
+        'Spese fisse': bt['fisse'].map(lambda v: f"€{v:,.0f}"),
+        'Variabili prev./reali': bt.apply(lambda r: f"€{r['variabili_prev']:,.0f} / €{r['variabili']:,.0f}", axis=1),
+        'Risparmio prev.': bt['risparmio_prev'].map(lambda v: f"€{v:,.0f}"),
+        'Risparmio reale': bt['risparmio'].map(lambda v: f"€{v:,.0f}"),
+        'Scarto': bt['scarto'].map(lambda v: f"€{v:+,.0f}"),
+        'Perché': bt.apply(why, axis=1),
+    })
+    st.dataframe(tbl, hide_index=True, width='stretch')
 
 
 def _planned(dm):

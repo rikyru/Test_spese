@@ -265,3 +265,21 @@ def test_month_outlook_expects_thirteenth_in_december():
     assert o['stipendio_atteso'] == 2113.0 and o['tredicesima_attesa'] == 2113.0
     df2 = pd.concat([df, df.assign(date=pd.Timestamp('2026-12-19'), amount=2113.0)])
     assert month_outlook(df2, empty, 1000.0, 2300.0, today='2026-12-20', thirteenth=2113.0)['stipendio_atteso'] == 0.0
+
+
+def test_backtest_months_uses_only_past_data():
+    from src.insights import backtest_months
+    rows = []
+    for m in range(1, 13):
+        rows.append({'date': pd.Timestamp(2026, m, 5), 'amount': 2000.0, 'category': 'Stipendio', 'type': 'Income',
+                     'source_file': 'csv'})
+        rows.append({'date': pd.Timestamp(2026, m, 6), 'amount': -400.0, 'category': 'Casa', 'type': 'Expense',
+                     'source_file': 'Recurring'})
+        rows.append({'date': pd.Timestamp(2026, m, 7), 'amount': -1000.0 if m < 11 else -1500.0, 'category': 'Spesa',
+                     'type': 'Expense', 'source_file': 'csv'})
+    df = pd.DataFrame(rows).assign(description='', account='C')
+    bt = backtest_months(df, months=2, today='2026-12-15')
+    assert list(bt['mese'].astype(str)) == ['2026-10', '2026-11']
+    oct_, nov = bt.iloc[0], bt.iloc[1]
+    assert oct_['risparmio_prev'] == 600.0 and oct_['risparmio'] == 600.0
+    assert nov['variabili_prev'] == 1000.0 and nov['risparmio'] == 100.0 and nov['scarto'] == -500.0
