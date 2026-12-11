@@ -17,7 +17,7 @@ from src.metrics import (
     thirteenth_estimate,
     real_income,
 )
-from src.insights import forecast_months, month_commitments, month_outlook, backtest_months
+from src.insights import forecast_months, month_commitments, month_outlook, backtest_months, year_recovery
 
 HORIZON = 6
 
@@ -34,6 +34,7 @@ def render_forecasting(df, full_df=None, data_manager=None):
     df['date'] = pd.to_datetime(df['date'])
     today = pd.Timestamp(datetime.date.today())
 
+    _recovery(full, today)
     if data_manager is not None:
         _next_months(full, data_manager, today)
         _past_months(full, data_manager, today)
@@ -147,6 +148,43 @@ def _next_months(full, dm, today):
                 st.markdown(f"**{lab}**: " + ", ".join(f"{n} €{a:,.0f}" for n, a in r['voci']))
     st.caption("Spese grosse che sai già (viaggi, regali, assicurazione, bollo…)? Mettile qui sotto in "
                "**Spese in programma**: entrano nel mese giusto.")
+
+
+def _recovery(full, today):
+    r = year_recovery(full, today=today)
+    if r is None or r['low_month'] is None:
+        return
+    lowm = MONTH_ABBR[r['low_month']]
+    st.markdown(f"#### Anno {r['year']}: stai recuperando?")
+    st.caption("Risparmio cumulato da inizio anno (entrate − spese reali, trasferimenti esclusi). Il punto più basso "
+               "è il 'buco' massimo; da lì si misura quanto hai recuperato. Il mese in corso è parziale.")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Punto più basso", f"€{r['low']:,.0f}", help=f"a fine {lowm}")
+    c2.metric("Oggi", f"€{r['now']:,.0f}")
+    c3.metric("Recuperato", f"{r['recovered_pct']:.0f}%", help=f"€{r['recovered']:,.0f} dal punto più basso")
+    if r['pace'] is not None:
+        c4.metric(f"Ritmo da {lowm}", f"€{r['pace']:+,.0f}/mese", help="Risparmio medio dei mesi dopo il punto più basso")
+    if r['now'] >= 0:
+        st.success(f"Il buco di €{-r['low']:,.0f} di fine {lowm} è recuperato: da inizio anno sei a €{r['now']:+,.0f}.")
+    elif r['pace'] and r['pace'] > 0:
+        st.info(f"Mancano €{-r['now']:,.0f}: a questo ritmo ~{-r['now'] / r['pace']:.0f} mesi.")
+    else:
+        st.warning(f"Da {lowm} non stai recuperando: sei a €{r['now']:,.0f}.")
+    x = [MONTH_ABBR[m].capitalize() for m in r['cum'].index]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=x, y=r['cum'], name='Risparmio cumulato', mode='lines+markers',
+                             line=dict(color='#1565C0', width=3)))
+    if r['events_total']:
+        fig.add_trace(go.Scatter(x=x, y=r['cum_no_events'], name='Senza viaggi, regali e matrimoni',
+                                 mode='lines', line=dict(color='#9E9E9E', dash='dot')))
+    fig.add_hline(y=0, line_color='#BDBDBD')
+    fig.update_layout(height=320, hovermode='x unified', yaxis=dict(title='€'),
+                      legend=dict(orientation='h', yanchor='bottom', y=1.02))
+    st.plotly_chart(fig, width='stretch', key='fc_recovery')
+    if r['events_total']:
+        ev = r['events']
+        st.caption(f"Spese 'evento' dell'anno: **€{r['events_total']:,.0f}** — " + ", ".join(
+            f"#{e['evento']} €{e['importo']:,.0f}" for _, e in ev.iterrows()) + ". La linea grigia mostra dove saresti senza.")
 
 
 def _past_months(full, dm, today):

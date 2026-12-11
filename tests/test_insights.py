@@ -283,3 +283,16 @@ def test_backtest_months_uses_only_past_data():
     oct_, nov = bt.iloc[0], bt.iloc[1]
     assert oct_['risparmio_prev'] == 600.0 and oct_['risparmio'] == 600.0
     assert nov['variabili_prev'] == 1000.0 and nov['risparmio'] == 100.0 and nov['scarto'] == -500.0
+
+
+def test_year_recovery_low_point_and_events():
+    from src.insights import year_recovery
+    rows = []
+    for m in range(1, 7):
+        rows.append({'date': pd.Timestamp(2026, m, 5), 'amount': 2000.0, 'category': 'Stipendio', 'type': 'Income', 'tags': []})
+        rows.append({'date': pd.Timestamp(2026, m, 6), 'amount': -1800.0, 'category': 'Spesa', 'type': 'Expense', 'tags': []})
+    rows.append({'date': pd.Timestamp(2026, 3, 9), 'amount': -1000.0, 'category': 'Viaggi', 'type': 'Expense', 'tags': ['viaggiony']})
+    df = pd.DataFrame(rows).assign(description='', account='C', source_file='csv')
+    r = year_recovery(df, today='2026-06-30')
+    assert r['low_month'] == 3 and r['low'] == -400.0 and r['now'] == 200.0 and r['recovered_pct'] == 100.0
+    assert r['pace'] == 200.0 and r['events_total'] == 1000.0 and r['events'].iloc[0]['evento'] == 'viaggiony'

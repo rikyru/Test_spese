@@ -328,3 +328,55 @@ def backtest_months(df, months=6, today=None, thirteenth=0.0):
                      'risparmio_prev': prev, 'risparmio_min': inc_prev - fix - high,
                      'risparmio_max': inc_prev - fix - low, 'risparmio': real, 'scarto': real - prev})
     return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------
+# RECUPERO DEL DEFICIT DELL'ANNO
+# --------------------------------------------------------------------------
+EVENT_CATEGORIES = ('Viaggi', 'Regali')
+EVENT_TAG_PREFIXES = ('viagg', 'matrimon', 'regal', 'vacanz')
+
+
+def year_recovery(df, year=None, today=None):
+    """Risparmio cumulato dell'anno mese per mese, punto più basso e quanto ne hai
+    recuperato; spese 'evento' (viaggi, regali, matrimoni…) raggruppate per tag.
+    Ritorna dict o None se non ci sono dati."""
+    import datetime
+    from src.metrics import real_income, real_expenses
+    today = pd.Timestamp(today or datetime.date.today()).normalize()
+    year = year or today.year
+    d = pd.to_datetime(df['date'])
+    y = df[(d.dt.year == year) & (d <= today)]
+    if y.empty:
+        return None
+    m = pd.to_datetime(y['date']).dt.month
+    inc = real_income(y).groupby(m)['amount'].sum()
+    exp = real_expenses(y).groupby(m)['amount'].sum()
+    months = range(1, today.month + 1 if today.year == year else 13)
+    net = (inc.reindex(months, fill_value=0) + exp.reindex(months, fill_value=0))
+    cum = net.cumsum()
+    low_m = int(cum.idxmin())
+    low = float(min(cum.min(), 0.0))
+    now = float(cum.iloc[-1])
+    after = net.loc[low_m + 1:]
+    # eventi: spese di categoria viaggi/regali o con tag viaggio/matrimonio/regalo
+    e = real_expenses(y).copy()
+
+    def _ev(r):
+        tags = [str(t).lower() for t in (r['tags'].tolist() if hasattr(r['tags'], 'tolist') else (r['tags'] or []))]
+        hit = [t for t in tags if t.startswith(EVENT_TAG_PREFIXES)]
+        if hit:
+            return hit[0]
+        return str(r['category']).lower() if r['category'] in EVENT_CATEGORIES else None
+    e['evento'] = e.apply(_ev, axis=1) if not e.empty else None
+    ev = e[e['evento'].notna()]
+    events = (ev.groupby('evento').agg(importo=('amount', lambda s: float(s.abs().sum())),
+                                       da=('date', 'min'), a=('date', 'max'))
+              .sort_values('importo', ascending=False).reset_index()) if not ev.empty else pd.DataFrame()
+    ev_by_month = ev.groupby(pd.to_datetime(ev['date']).dt.month)['amount'].sum().abs() if not ev.empty else pd.Series(dtype=float)
+    return {'year': year, 'net': net, 'cum': cum, 'low': low, 'low_month': low_m if low < 0 else None,
+            'now': now, 'recovered': now - low if low < 0 else 0.0,
+            'recovered_pct': min((now - low) / -low * 100, 100.0) if low < 0 else 100.0,
+            'pace': float(after.mean()) if low < 0 and len(after) else None,
+            'events': events, 'events_total': float(ev['amount'].abs().sum()) if not ev.empty else 0.0,
+            'cum_no_events': (net + ev_by_month.reindex(net.index, fill_value=0)).cumsum()}
