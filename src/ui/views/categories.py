@@ -121,10 +121,16 @@ def render_category_deepdive(full_df, filtered_df, data_manager):
 
     # Spese per tag: i tag funzionano come sotto-categorie
     st.markdown("#### 🏷️ Spese per Tag (sotto-categorie)")
-    st.caption("Es. dentro 'Spesa alimentare': supermercato, mercato, macellaio… Una transazione con più tag conta in ciascuno.")
+    st.caption("Es. dentro 'Regali': natale, matrimonio, cri… Una spesa con più tag conta in ciascuno; "
+               "'(senza tag)' sono quelle ancora da etichettare (si fa da Movimenti).")
     td = cat_df.explode('tags')
     td['tags'] = td['tags'].astype(str).str.strip()
-    td = td[~td['tags'].isin(['nan', 'None', ''])]
+    # Senza tag (o solo 'Recurring'): voce a parte, così i totali tornano
+    has_tag = cat_df['tags'].apply(lambda t: any(str(x).strip() not in ('', 'nan', 'None', 'Recurring')
+                                                for x in (t.tolist() if hasattr(t, 'tolist') else (t or []))))
+    td = td[~td['tags'].isin(['nan', 'None', '', 'Recurring'])]
+    if (~has_tag).any() and not td.empty:
+        td = pd.concat([td, cat_df[~has_tag].assign(tags='(senza tag)')])
 
     if td.empty:
         st.caption("Nessun tag nelle transazioni di questa categoria — aggiungi tag per avere le sotto-categorie.")
