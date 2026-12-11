@@ -39,6 +39,10 @@
     -webkit-tap-highlight-color:transparent;
   }
   .chip:active{background:var(--card2)}
+  .tchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .tchip{border:1px solid var(--dim);background:transparent;color:inherit;border-radius:16px;padding:5px 11px;font-size:14px}
+  .tchip[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:#fff}
+  .tchip.sug{border-style:dashed}
   .chip b{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .chip small{color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .chip .amt{color:var(--acc);font-weight:700}
@@ -120,7 +124,7 @@
     <div class="two">
       <div>
         <label for="tag">Tag</label>
-        <input id="tag" list="l-tags" autocomplete="off" placeholder="facoltativo">
+        <input id="tag" list="l-tags" autocomplete="off" placeholder="es. natale cri">
         <datalist id="l-tags"></datalist>
       </div>
       <div>
@@ -130,8 +134,12 @@
       </div>
     </div>
 
+    <div id="taghint" class="muted"></div>
+    <div id="tagchips" class="tchips"></div>
+
     <label for="desc">Descrizione</label>
-    <input id="desc" autocomplete="off" placeholder="facoltativa">
+    <input id="desc" autocomplete="off" placeholder="il dettaglio, es. regalo natale per Cri">
+    <div id="evline" class="muted"></div>
 
     <label for="date">Data</label>
     <input id="date" type="date">
@@ -221,6 +229,55 @@ function fillList(id, items) {
   $(id).innerHTML = items.map(v => `<option value="${esc(v)}">`).join('');
 }
 
+// ── Tag: suggerimenti per categoria e dalla descrizione, refusi ─────────
+const splitTags = v => [...new Set(String(v || '').toLowerCase().split(/[\s,#]+/).filter(Boolean))];
+const words = t => new Set(String(t || '').toLowerCase().match(/[a-zà-ù0-9]+/g) || []);
+
+function fromDesc(desc) {
+  const w = words(desc), roots = new Set([...w].filter(x => x.length >= 5).map(x => x.slice(0, -1)));
+  return (boot ? boot.tags : []).filter(t => t.length >= 3 && !/^[A-Z]/.test(t) &&
+    (w.has(t) || (t.length >= 5 && roots.has(t.slice(0, -1)))));
+}
+
+function lev(a, b) {
+  const d = Array.from({length: a.length + 1}, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+function renderTagHelp() {
+  if (!boot) return;
+  const chosen = splitTags($('tag').value);
+  const byCat = (boot.cat_tags || {})[$('category').value.trim()] || [];
+  const sug = fromDesc($('desc').value);
+  const list = [...new Set([...sug, ...byCat, ...chosen])];
+  $('tagchips').innerHTML = list.map(t =>
+    `<button type="button" class="tchip${sug.includes(t) && !chosen.includes(t) ? ' sug' : ''}" data-t="${esc(t)}"
+       aria-pressed="${chosen.includes(t)}">#${esc(t)}</button>`).join('');
+  $('tagchips').querySelectorAll('.tchip').forEach(b => b.onclick = () => {
+    const cur = splitTags($('tag').value), t = b.dataset.t;
+    $('tag').value = (cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]).join(' ');
+    renderTagHelp();
+  });
+  // tag nuovi simili a uno esistente (refusi): proponi quello giusto
+  const known = new Set(boot.tags);
+  const hints = chosen.filter(t => !known.has(t)).map(t => {
+    const m = boot.tags.find(k => k.length >= 4 && (lev(t, k) <= 1 || (t.length >= 4 && k.startsWith(t))));
+    return m ? `<a href="#" data-from="${esc(t)}" data-to="${esc(m)}">#${esc(t)} non esiste: intendevi #${esc(m)}?</a>`
+             : `#${esc(t)} è un tag nuovo`;
+  });
+  $('taghint').innerHTML = hints.join(' · ');
+  $('taghint').querySelectorAll('a').forEach(a => a.onclick = ev => {
+    ev.preventDefault();
+    $('tag').value = splitTags($('tag').value).map(x => x === a.dataset.from ? a.dataset.to : x).join(' ');
+    renderTagHelp();
+  });
+  $('evline').textContent = boot.active_event ? `Evento in corso: #${boot.active_event} viene aggiunto da solo` : '';
+}
+['tag', 'category', 'desc'].forEach(id => $(id).addEventListener('input', renderTagHelp));
+
 // ── Form ──────────────────────────────────────────────────────────────────
 function setKind(k) {
   kind = k;
@@ -236,6 +293,7 @@ function openSheet(tpl) {
   $('desc').value = '';
   $('date').value = (boot && boot.today) || new Date().toISOString().slice(0, 10);
   $('account').value = localStorage.getItem(WKEY) || (boot && boot.main_wallet) || '';
+  renderTagHelp();
   $('sheet').showModal();
   const a = $('amount');
   a.focus(); a.select();
@@ -245,7 +303,7 @@ async function submit() {
   const amount = parseFloat($('amount').value.replace(',', '.'));
   if (!amount || amount <= 0) { toast('Importo mancante'); $('amount').focus(); return; }
 
-  const tag = $('tag').value.trim();
+  const tags = splitTags($('tag').value);
   const entry = {
     id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)),
     amount: Math.round(amount * 100) / 100,
@@ -254,7 +312,7 @@ async function submit() {
     category: $('category').value.trim() || null,
     account: $('account').value.trim() || null,
     description: $('desc').value.trim(),
-    tags: tag ? [tag] : [],
+    tags,
   };
   if (entry.account) localStorage.setItem(WKEY, entry.account);
 

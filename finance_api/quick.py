@@ -375,6 +375,24 @@ def _month_totals(con, year: int, month: int, pending: List[dict]) -> dict:
     }
 
 
+_TECH_TAGS = {'Recurring', 'partner_paid', 'diviso', 'divisionespesa', 'prestito', 'restituzione', 'chiusura',
+              'investimenti', 'investimento', 'rimborsocri', 'tredicesima', 'cauzione'}
+
+
+def _active_event(today):
+    """Tag dell'evento in corso da rules.yaml (impostato nel dashboard), se attivo."""
+    try:
+        import yaml
+        with open(os.environ.get("RULES_PATH", "/app/data/rules.yaml"), encoding="utf-8") as f:
+            ev = (yaml.safe_load(f) or {}).get("active_event") or {}
+        tag, until = ev.get("tag"), ev.get("until")
+        if tag and (not until or date.fromisoformat(str(until)) >= today):
+            return tag
+    except Exception:
+        pass
+    return None
+
+
 def build_router(get_con):
     """`get_con` e' la factory di connessione allo snapshot definita in main.py."""
 
@@ -411,8 +429,18 @@ def build_router(get_con):
                     "WHERE tags IS NOT NULL ORDER BY 1"
                 ).fetchall() if r[0]
             ]
+            # Tag più usati per categoria (per i suggerimenti), esclusi i tecnici
+            cat_tags = {}
+            for cat, tag, n in con.execute(
+                "SELECT category, tag, count(*) n FROM (SELECT category, unnest(tags) tag FROM transactions "
+                "WHERE type IN ('Expense','Income')) GROUP BY 1, 2 ORDER BY n DESC"
+            ).fetchall():
+                if tag and tag not in _TECH_TAGS and len(cat_tags.setdefault(cat, [])) < 8:
+                    cat_tags[cat].append(tag)
             return {
                 "today": today.isoformat(),
+                "cat_tags": cat_tags,
+                "active_event": _active_event(today),
                 "combos": combos,
                 "accounts": accounts,
                 "categories": categories,
