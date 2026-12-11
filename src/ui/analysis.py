@@ -73,7 +73,7 @@ def render_analysis(data_manager: DataManager):
     elif view == "Entrate":
         render_income_analysis(df, filtered_df)
     elif view == "Tag":
-        render_tag_analysis(filtered_df)
+        render_tag_analysis(filtered_df, data_manager)
     elif view == "Necessità vs Desideri":
         render_needs_vs_wants(df, filtered_df)
     elif view == "Previsioni":

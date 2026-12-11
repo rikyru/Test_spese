@@ -3,7 +3,7 @@ import pandas as pd
 from src.data_manager import DataManager
 
 def render_tag_manager(data_manager: DataManager):
-    st.header("🏷️ Gestione tag")
+    st.header("Gestione tag")
     
     st.info("Rinomina i tag o uniscili (rinominandone uno con il nome di un tag esistente).")
     
@@ -77,5 +77,34 @@ def render_tag_manager(data_manager: DataManager):
     st.divider()
     
     # Properties Table
-    st.subheader(f"Tutti i tag ({len(all_tags)})")
-    st.dataframe(tag_counts, use_container_width=True, hide_index=True)
+    _types_editor(data_manager, tag_counts)
+
+
+def _types_editor(dm, tag_counts):
+    from src.tag_types import TYPES, TYPE_HELP, tag_types
+    rules = dm.rules_engine.rules
+    types = tag_types(rules)
+    st.subheader(f"Tipi di tag ({len(tag_counts)} tag)")
+    st.caption("Ogni tag ha un tipo, così le analisi guardano una dimensione alla volta: "
+               + " · ".join(f"**{k}** = {v}" for k, v in TYPE_HELP.items()) + ".")
+    try:
+        eur = dm.con.execute("SELECT tag, sum(abs(amount)) FROM (SELECT unnest(tags) tag, amount FROM transactions "
+                             "WHERE type = 'Expense') GROUP BY tag").fetchall()
+        eur = dict(eur)
+    except Exception:
+        eur = {}
+    tbl = pd.DataFrame({'Tag': tag_counts['Tag'], 'Tipo': [types.get(t, 'cosa') for t in tag_counts['Tag']],
+                        'Usato': tag_counts['Count'], 'Speso €': [round(eur.get(t, 0) or 0) for t in tag_counts['Tag']]})
+    f = st.multiselect("Mostra tipi", TYPES, default=[], key='tt_filter', placeholder="tutti")
+    view = tbl[tbl['Tipo'].isin(f)] if f else tbl
+    ed = st.data_editor(view, hide_index=True, width='stretch', key=f"tt_editor_{','.join(f)}",
+                        disabled=['Tag', 'Usato', 'Speso €'],
+                        column_config={'Tipo': st.column_config.SelectboxColumn(options=TYPES, required=True)})
+    changed = {r['Tag']: r['Tipo'] for _, r in ed.iterrows() if r['Tipo'] != types.get(r['Tag'], 'cosa')}
+    if changed and st.button(f"Salva {len(changed)} modific{'a' if len(changed) == 1 else 'he'}", type="primary"):
+        tt = dict(rules.get('tag_types') or {})
+        tt.update(changed)
+        rules['tag_types'] = tt
+        rules.pop('event_tags', None)
+        dm.rules_engine.save_rules(rules)
+        st.rerun()

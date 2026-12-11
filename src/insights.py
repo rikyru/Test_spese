@@ -378,3 +378,39 @@ def year_recovery(df, year=None, today=None, event_tags=None):
             'pace': float(after.mean()) if low < 0 and len(after) else None,
             'events': events, 'events_total': float(ev['amount'].abs().sum()) if not ev.empty else 0.0,
             'cum_no_events': (net + ev_by_month.reindex(net.index, fill_value=0)).cumsum()}
+
+
+# --------------------------------------------------------------------------
+# ANALISI PER TIPO DI TAG
+# --------------------------------------------------------------------------
+def tags_by_type(df, types, kind, today=None):
+    """Spese reali per i tag di un tipo (es. 'negozio'). Ogni spesa conta in
+    ciascuno dei suoi tag di quel tipo. Ritorna (riepilogo per tag, totali per anno):
+    riepilogo = tag, totale, volte, media per volta, ultimi 12 mesi, volte/mese
+    (ultimi 12 mesi), quota % sul totale del tipo, categoria principale, ultimo uso."""
+    import datetime
+    from src.metrics import real_expenses
+    today = pd.Timestamp(today or datetime.date.today()).normalize()
+    e = real_expenses(df).copy()
+    if e.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    e['date'] = pd.to_datetime(e['date'])
+    e['abs'] = e['amount'].abs()
+    x = e.explode('tags')
+    x = x[x['tags'].notna()]
+    x['tags'] = x['tags'].astype(str)
+    x = x[x['tags'].map(lambda t: types.get(t, 'cosa')) == kind]
+    if x.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    last12 = x[x['date'] > today - pd.DateOffset(months=12)]
+    g = x.groupby('tags')
+    out = pd.DataFrame({
+        'totale': g['abs'].sum(), 'volte': g.size(), 'media': g['abs'].mean(),
+        'ultimi_12_mesi': last12.groupby('tags')['abs'].sum(),
+        'volte_mese': last12.groupby('tags').size() / 12.0,
+        'categoria': g['category'].agg(lambda s: s.value_counts().index[0]),
+        'ultimo': g['date'].max()}).fillna({'ultimi_12_mesi': 0.0, 'volte_mese': 0.0})
+    out['quota'] = out['ultimi_12_mesi'] / out['ultimi_12_mesi'].sum() * 100 if out['ultimi_12_mesi'].sum() else 0.0
+    out = out.sort_values(['ultimi_12_mesi', 'totale'], ascending=False).reset_index().rename(columns={'tags': 'tag'})
+    years = x.pivot_table(index='tags', columns=x['date'].dt.year, values='abs', aggfunc='sum', fill_value=0.0)
+    return out, years

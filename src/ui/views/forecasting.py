@@ -152,9 +152,9 @@ def _next_months(full, dm, today):
 
 
 def _recovery(full, today, dm=None):
-    from src.insights import DEFAULT_EVENT_TAGS
+    from src.tag_types import event_tags
     rules = dm.rules_engine.rules if dm is not None and hasattr(dm, 'rules_engine') else {}
-    ev_tags = rules.get('event_tags', DEFAULT_EVENT_TAGS)
+    ev_tags = event_tags(rules)
     r = year_recovery(full, today=today, event_tags=ev_tags)
     if r is None or r['low_month'] is None:
         return
@@ -197,7 +197,7 @@ def _event_tags_editor(full, dm, rules, ev_tags):
     with st.expander("Quali spese sono 'eventi'?"):
         st.caption("Un evento è una spesa straordinaria che non fa parte del mese normale: un viaggio, un "
                    "matrimonio, un trasloco. Si segna con un **tag** (es. `#viaggiony`, `#matrimonio`): scegli qui "
-                   "quali tag contano come eventi. Ogni spesa conta una volta sola anche se ha più tag evento. "
+                   "quali tag contano come eventi (è il tipo 'evento' in Tag → Tipi). Ogni spesa conta una volta sola anche se ha più tag evento. "
                    "Per un evento nuovo: crea un tag apposta quando inserisci le spese e aggiungilo qui.")
         d = pd.to_datetime(full['date'])
         e = real_expenses(full[d.dt.year >= d.max().year - 1]).explode('tags')
@@ -206,8 +206,14 @@ def _event_tags_editor(full, dm, rules, ev_tags):
                       key=lambda t: -tot.get(t, 0))
         sel = st.multiselect("Tag evento", opts, default=[t for t in ev_tags if t in opts], key='event_tags_sel',
                              format_func=lambda t: f"#{t} (€{tot.get(t, 0):,.0f} negli ultimi 2 anni)")
-        if st.button("Salva", key='event_tags_save') and sel != list(ev_tags):
-            rules['event_tags'] = sel
+        if st.button("Salva", key='event_tags_save') and set(sel) != set(ev_tags):
+            tt = dict(rules.get('tag_types') or {})
+            for t in set(ev_tags) - set(sel):
+                tt[t] = 'cosa'
+            for t in sel:
+                tt[t] = 'evento'
+            rules['tag_types'] = tt
+            rules.pop('event_tags', None)
             dm.rules_engine.save_rules(rules)
             st.rerun()
 

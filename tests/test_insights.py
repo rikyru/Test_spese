@@ -296,3 +296,17 @@ def test_year_recovery_low_point_and_events():
     r = year_recovery(df, today='2026-06-30', event_tags=['viaggiony'])
     assert r['low_month'] == 3 and r['low'] == -400.0 and r['now'] == 200.0 and r['recovered_pct'] == 100.0
     assert r['pace'] == 200.0 and r['events_total'] == 1000.0 and r['events'].iloc[0]['evento'] == 'viaggiony'
+
+
+def test_tags_by_type():
+    from src.insights import tags_by_type
+    df = pd.DataFrame({
+        'date': pd.to_datetime(['2026-01-05', '2026-02-05', '2026-03-05', '2025-03-05']),
+        'amount': [-50.0, -30.0, -20.0, -10.0], 'type': ['Expense'] * 4,
+        'category': ['Spesa alimentare'] * 4, 'tags': [['bennet', 'pizza'], ['lidl'], ['bennet'], ['bennet']],
+        'description': '', 'account': 'C', 'source_file': 'csv'})
+    s, years = tags_by_type(df, {'bennet': 'negozio', 'lidl': 'negozio'}, 'negozio', today='2026-06-01')
+    b = s.set_index('tag').loc['bennet']
+    assert b['totale'] == 80 and b['volte'] == 3 and b['ultimi_12_mesi'] == 70
+    assert round(b['quota']) == 70 and 'pizza' not in set(s['tag'])
+    assert years.loc['bennet', 2025] == 10

@@ -12,8 +12,11 @@ from src.metrics import (
 # TAG ANALYSIS
 # ---------------------------------------------------------------------------
 
-def render_tag_analysis(df):
-    st.subheader("🏷️ Analisi Tag")
+def render_tag_analysis(df, data_manager=None):
+    st.subheader("Analisi Tag")
+    _by_type(df, data_manager)
+    st.divider()
+    st.markdown("#### Un tag nel dettaglio")
 
     df_tags = df.copy().explode('tags')
     df_tags['tags'] = df_tags['tags'].astype(str)
@@ -81,3 +84,59 @@ def render_tag_analysis(df):
     display['abs_amount'] = display['abs_amount'].apply(lambda x: f"€{x:,.2f}")
     display.columns = ['Data', 'Descrizione', 'Categoria', 'Importo']
     st.dataframe(display, use_container_width=True, hide_index=True)
+
+
+KIND_LABEL = {'negozio': 'Negozi', 'cosa': 'Cose', 'per chi': 'Per chi', 'occasione': 'Occasioni',
+              'evento': 'Eventi', 'servizio': 'Servizi e abbonamenti'}
+
+
+def _by_type(df, dm):
+    from src.tag_types import tag_types
+    from src.insights import tags_by_type
+    rules = dm.rules_engine.rules if dm is not None and hasattr(dm, 'rules_engine') else {}
+    types = tag_types(rules)
+    kind = st.segmented_control("Guarda i tag per tipo", list(KIND_LABEL), default='negozio',
+                                format_func=KIND_LABEL.get, key='tag_kind') or 'negozio'
+    s, years = tags_by_type(df, types, kind)
+    if s.empty:
+        st.caption("Nessuna spesa con tag di questo tipo nel periodo. I tipi si assegnano in Tag → Tipi di tag.")
+        return
+    if kind == 'negozio':
+        st.caption("Dove compri, ultimi 12 mesi: quanto lasci in ogni negozio, quante volte ci vai e lo scontrino medio. "
+                   "Confronta negozi della stessa categoria (es. supermercati) per capire dove spendi di più a visita.")
+    elif kind in ('per chi', 'occasione'):
+        st.caption("Una spesa può avere sia 'per chi' sia 'occasione' (es. regalo a Cri per Natale): conta in entrambe.")
+    else:
+        st.caption("Ultimi 12 mesi e totale del periodo selezionato. Una spesa con più tag dello stesso tipo conta in ciascuno.")
+    cats = sorted(s['categoria'].unique())
+    if kind == 'negozio' and len(cats) > 1:
+        sel = st.selectbox("Categoria", ['Tutte'] + cats, index=(cats.index('Spesa alimentare') + 1)
+                           if 'Spesa alimentare' in cats else 0, key='tag_kind_cat')
+        if sel != 'Tutte':
+            s = s[s['categoria'] == sel].copy()
+            tot12 = s['ultimi_12_mesi'].sum()
+            s['quota'] = s['ultimi_12_mesi'] / tot12 * 100 if tot12 else 0.0
+    top = s[s['ultimi_12_mesi'] > 0].head(15)
+    if not top.empty:
+        fig = go.Figure(go.Bar(x=top['ultimi_12_mesi'], y='#' + top['tag'], orientation='h', marker_color='#1565C0',
+                               text=top['quota'].map(lambda v: f"{v:.0f}%"), textposition='outside'))
+        fig.update_layout(height=max(220, 28 * len(top) + 60), yaxis=dict(autorange='reversed'),
+                          xaxis_title='€ ultimi 12 mesi', margin=dict(l=10, r=40, t=10, b=30))
+        st.plotly_chart(fig, width='stretch', key=f'tag_kind_chart_{kind}')
+    tbl = pd.DataFrame({
+        'Tag': '#' + s['tag'],
+        'Ultimi 12 mesi': s['ultimi_12_mesi'].map(lambda v: f"€{v:,.0f}"),
+        'Quota': s['quota'].map(lambda v: f"{v:.0f}%"),
+        'Volte/mese' if kind == 'negozio' else 'Volte (12 mesi)':
+            s['volte_mese'].map(lambda v: f"{v:.1f}") if kind == 'negozio' else (s['volte_mese'] * 12).round().astype(int),
+        'Scontrino medio' if kind == 'negozio' else 'Media per volta': s['media'].map(lambda v: f"€{v:,.2f}"),
+        'Totale periodo': s['totale'].map(lambda v: f"€{v:,.0f}"),
+        'Categoria': s['categoria'],
+        'Ultima volta': s['ultimo'].dt.strftime('%d/%m/%Y'),
+    })
+    st.dataframe(tbl, hide_index=True, width='stretch')
+    if years.shape[1] > 1:
+        with st.expander("Anno per anno"):
+            y = years.loc[[t for t in s['tag'] if t in years.index]]
+            y.index = '#' + y.index
+            st.dataframe(y.map(lambda v: f"€{v:,.0f}" if v else "–"), width='stretch')
