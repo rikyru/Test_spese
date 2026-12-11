@@ -333,13 +333,13 @@ def backtest_months(df, months=6, today=None, thirteenth=0.0):
 # --------------------------------------------------------------------------
 # RECUPERO DEL DEFICIT DELL'ANNO
 # --------------------------------------------------------------------------
-EVENT_CATEGORIES = ('Viaggi', 'Regali')
-EVENT_TAG_PREFIXES = ('viagg', 'matrimon', 'regal', 'vacanz')
+DEFAULT_EVENT_TAGS = ['viaggiony', 'matrimonio', 'andalo']
 
 
-def year_recovery(df, year=None, today=None):
+def year_recovery(df, year=None, today=None, event_tags=None):
     """Risparmio cumulato dell'anno mese per mese, punto più basso e quanto ne hai
-    recuperato; spese 'evento' (viaggi, regali, matrimoni…) raggruppate per tag.
+    recuperato; spese 'evento' = con uno dei `event_tags` (viaggi, matrimoni…),
+    raggruppate per tag (ogni spesa conta una volta sola, sul primo tag evento).
     Ritorna dict o None se non ci sono dati."""
     import datetime
     from src.metrics import real_income, real_expenses
@@ -359,15 +359,13 @@ def year_recovery(df, year=None, today=None):
     low = float(min(cum.min(), 0.0))
     now = float(cum.iloc[-1])
     after = net.loc[low_m + 1:]
-    # eventi: spese di categoria viaggi/regali o con tag viaggio/matrimonio/regalo
+    # eventi: spese con un tag segnato come evento
+    evset = [str(t).lower() for t in (event_tags if event_tags is not None else DEFAULT_EVENT_TAGS)]
     e = real_expenses(y).copy()
 
     def _ev(r):
         tags = [str(t).lower() for t in (r['tags'].tolist() if hasattr(r['tags'], 'tolist') else (r['tags'] or []))]
-        hit = [t for t in tags if t.startswith(EVENT_TAG_PREFIXES)]
-        if hit:
-            return hit[0]
-        return str(r['category']).lower() if r['category'] in EVENT_CATEGORIES else None
+        return next((t for t in evset if t in tags), None)
     e['evento'] = e.apply(_ev, axis=1) if not e.empty else None
     ev = e[e['evento'].notna()]
     events = (ev.groupby('evento').agg(importo=('amount', lambda s: float(s.abs().sum())),

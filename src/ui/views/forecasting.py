@@ -16,6 +16,7 @@ from src.metrics import (
     category_overview,
     thirteenth_estimate,
     real_income,
+    real_expenses,
 )
 from src.insights import forecast_months, month_commitments, month_outlook, backtest_months, year_recovery
 
@@ -34,7 +35,7 @@ def render_forecasting(df, full_df=None, data_manager=None):
     df['date'] = pd.to_datetime(df['date'])
     today = pd.Timestamp(datetime.date.today())
 
-    _recovery(full, today)
+    _recovery(full, today, data_manager)
     if data_manager is not None:
         _next_months(full, data_manager, today)
         _past_months(full, data_manager, today)
@@ -150,8 +151,11 @@ def _next_months(full, dm, today):
                "**Spese in programma**: entrano nel mese giusto.")
 
 
-def _recovery(full, today):
-    r = year_recovery(full, today=today)
+def _recovery(full, today, dm=None):
+    from src.insights import DEFAULT_EVENT_TAGS
+    rules = dm.rules_engine.rules if dm is not None and hasattr(dm, 'rules_engine') else {}
+    ev_tags = rules.get('event_tags', DEFAULT_EVENT_TAGS)
+    r = year_recovery(full, today=today, event_tags=ev_tags)
     if r is None or r['low_month'] is None:
         return
     lowm = MONTH_ABBR[r['low_month']]
@@ -175,7 +179,7 @@ def _recovery(full, today):
     fig.add_trace(go.Scatter(x=x, y=r['cum'], name='Risparmio cumulato', mode='lines+markers',
                              line=dict(color='#1565C0', width=3)))
     if r['events_total']:
-        fig.add_trace(go.Scatter(x=x, y=r['cum_no_events'], name='Senza viaggi, regali e matrimoni',
+        fig.add_trace(go.Scatter(x=x, y=r['cum_no_events'], name='Senza gli eventi',
                                  mode='lines', line=dict(color='#9E9E9E', dash='dot')))
     fig.add_hline(y=0, line_color='#BDBDBD')
     fig.update_layout(height=320, hovermode='x unified', yaxis=dict(title='€'),
@@ -185,6 +189,27 @@ def _recovery(full, today):
         ev = r['events']
         st.caption(f"Spese 'evento' dell'anno: **€{r['events_total']:,.0f}** — " + ", ".join(
             f"#{e['evento']} €{e['importo']:,.0f}" for _, e in ev.iterrows()) + ". La linea grigia mostra dove saresti senza.")
+    if dm is not None:
+        _event_tags_editor(full, dm, rules, ev_tags)
+
+
+def _event_tags_editor(full, dm, rules, ev_tags):
+    with st.expander("Quali spese sono 'eventi'?"):
+        st.caption("Un evento è una spesa straordinaria che non fa parte del mese normale: un viaggio, un "
+                   "matrimonio, un trasloco. Si segna con un **tag** (es. `#viaggiony`, `#matrimonio`): scegli qui "
+                   "quali tag contano come eventi. Ogni spesa conta una volta sola anche se ha più tag evento. "
+                   "Per un evento nuovo: crea un tag apposta quando inserisci le spese e aggiungilo qui.")
+        d = pd.to_datetime(full['date'])
+        e = real_expenses(full[d.dt.year >= d.max().year - 1]).explode('tags')
+        tot = e.groupby('tags')['amount'].sum().abs().sort_values(ascending=False)
+        opts = sorted(set(tot.index.astype(str)) - {'Recurring', 'nan', ''} | set(ev_tags),
+                      key=lambda t: -tot.get(t, 0))
+        sel = st.multiselect("Tag evento", opts, default=[t for t in ev_tags if t in opts], key='event_tags_sel',
+                             format_func=lambda t: f"#{t} (€{tot.get(t, 0):,.0f} negli ultimi 2 anni)")
+        if st.button("Salva", key='event_tags_save') and sel != list(ev_tags):
+            rules['event_tags'] = sel
+            dm.rules_engine.save_rules(rules)
+            st.rerun()
 
 
 def _past_months(full, dm, today):

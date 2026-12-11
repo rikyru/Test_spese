@@ -293,6 +293,6 @@ def test_year_recovery_low_point_and_events():
         rows.append({'date': pd.Timestamp(2026, m, 6), 'amount': -1800.0, 'category': 'Spesa', 'type': 'Expense', 'tags': []})
     rows.append({'date': pd.Timestamp(2026, 3, 9), 'amount': -1000.0, 'category': 'Viaggi', 'type': 'Expense', 'tags': ['viaggiony']})
     df = pd.DataFrame(rows).assign(description='', account='C', source_file='csv')
-    r = year_recovery(df, today='2026-06-30')
+    r = year_recovery(df, today='2026-06-30', event_tags=['viaggiony'])
     assert r['low_month'] == 3 and r['low'] == -400.0 and r['now'] == 200.0 and r['recovered_pct'] == 100.0
     assert r['pace'] == 200.0 and r['events_total'] == 1000.0 and r['events'].iloc[0]['evento'] == 'viaggiony'
