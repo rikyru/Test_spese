@@ -10,14 +10,18 @@
 import datetime
 import pandas as pd
 import streamlit as st
+from src.tag_types import tag_types
 
 AUTO = "Automatica (regole)"
 NEW_CAT = "+ Nuova categoria…"
 NEW_ACC = "+ Nuovo conto…"
 NEC = {"Automatica": None, "Necessità": "Need", "Desiderio": "Want"}
 TECH_CATEGORIES = {'Trasferimento', 'Adjustment', 'Variazione investimenti', 'Non registrate'}
-KEYS = ['qa_kind', 'qa_amt', 'qa_date', 'qa_cat', 'qa_cat_new', 'qa_tags', 'qa_tag_new', 'qa_acc', 'qa_acc_new',
-        'qa_desc', 'qa_nec', 'qa_dup_ok', 'qa_big_ok']
+KEYS = ['qa_kind', 'qa_amt', 'qa_date', 'qa_cat', 'qa_cat_new', 'qa_tag_new', 'qa_tag_new_type', 'qa_acc',
+        'qa_acc_new', 'qa_desc', 'qa_nec', 'qa_dup_ok', 'qa_big_ok', 'qa_ev_on', 'qa_tag_merge']
+GROUP_KEYS = {'Negozio': 'qa_tg_negozio', 'Per chi / occasione': 'qa_tg_perchi', 'Evento': 'qa_tg_evento',
+              'Altro': 'qa_tg_altro'}
+KEYS += list(GROUP_KEYS.values())
 
 
 def match_existing(name, existing):
@@ -53,6 +57,82 @@ def check_entry(amount, date, category, typical=None, today=None):
     return errors, suspicious
 
 
+def _group_key_for(tag, rules=None):
+    from src.tag_suggest import PICKER_GROUPS
+    if rules is None:
+        rules = st.session_state.get('_qa_rules') or {}
+    k = tag_types(rules).get(tag, 'cosa')
+    for label, kinds in PICKER_GROUPS:
+        if k in kinds:
+            return GROUP_KEYS[label]
+    return GROUP_KEYS['Altro']
+
+
+def _add_tags(tags):
+    for t in tags:
+        k = _group_key_for(t)
+        cur = list(st.session_state.get(k) or [])
+        if t not in cur:
+            st.session_state[k] = cur + [t]
+
+
+def tag_picker(dm, category, desc, date):
+    """Tag divisi per tipo, ordinati per la categoria scelta, suggeriti dalla
+    descrizione, tag nuovo con tipo e controllo dei doppioni, evento in corso.
+    Ritorna la lista finale dei tag; salva il tipo del tag nuovo alla conferma."""
+    from src.tag_suggest import tag_usage, ordered_tags, suggest_from_text, similar_tags, active_event
+    from src.tag_types import TYPES
+    rules = dm.rules_engine.rules
+    st.session_state['_qa_rules'] = rules
+    types = tag_types(rules)
+    usage = tag_usage(dm)
+    groups = ordered_tags(usage, category, types)
+    known = {t for v in groups.values() for t in v}
+    chosen = []
+    for label, key in GROUP_KEYS.items():
+        opts = groups.get(label, [])
+        if key in st.session_state:
+            st.session_state[key] = [t for t in st.session_state[key] if t in opts]
+        if not opts:
+            continue
+        help_ = "In cima i più usati con la categoria scelta" if category else None
+        chosen += st.multiselect(label, opts, key=key, placeholder="nessuno", help=help_)
+    sugg = [t for t in suggest_from_text(desc, known, types) if t not in chosen]
+    if sugg:
+        st.button("Aggiungi dalla descrizione: " + " ".join(f"#{t}" for t in sugg), key='qa_sugg',
+                  on_click=_add_tags, args=(sugg,), width='stretch')
+    c1, c2 = st.columns([3, 2])
+    new_tag = clean_tag(c1.text_input("Nuovo tag", key='qa_tag_new', placeholder="solo se non esiste"))
+    new_type = c2.selectbox("Tipo", [t for t in TYPES if t != 'tecnico'], key='qa_tag_new_type',
+                            index=1, disabled=not new_tag)
+    if new_tag and new_tag not in known:
+        sim = similar_tags(new_tag, known)
+        if sim:
+            pick = st.radio(f"Esiste già qualcosa di simile a #{new_tag}:", [f"usa #{x}" for x in sim] +
+                            [f"crea #{new_tag}"], key='qa_tag_merge')
+            if pick.startswith("usa #"):
+                new_tag = pick[5:]
+    if new_tag and new_tag not in chosen:
+        chosen.append(new_tag)
+        if new_tag not in known:
+            st.session_state['_qa_new_tag_type'] = (new_tag, new_type)
+    ev = active_event(rules, date if isinstance(date, datetime.date) else None)
+    if ev and ev not in chosen:
+        if st.checkbox(f"Evento in corso: aggiungi #{ev}", value=True, key='qa_ev_on'):
+            chosen.append(ev)
+    return chosen
+
+
+def _save_new_tag_type(dm, final_tags):
+    nt = st.session_state.pop('_qa_new_tag_type', None)
+    if nt and nt[0] in final_tags and nt[1] != 'cosa':
+        rules = dm.rules_engine.rules
+        tt = dict(rules.get('tag_types') or {})
+        tt[nt[0]] = nt[1]
+        rules['tag_types'] = tt
+        dm.rules_engine.save_rules(rules)
+
+
 def _typical(dm, category, ttype):
     if not category or category in (AUTO, NEW_CAT):
         return None
@@ -82,7 +162,7 @@ def _reset():
 def _apply_shortcut(category, tag, amount):
     _reset()
     st.session_state['qa_cat'] = category
-    st.session_state['qa_tags'] = [tag]
+    st.session_state[_group_key_for(tag)] = [tag]
     st.session_state['qa_amt'] = round(float(amount), 2) if amount else None
 
 
@@ -130,11 +210,8 @@ def render_quick_add(dm):
     else:
         category = None if cat_sel == AUTO else cat_sel
 
-    if 'qa_tags' in st.session_state:
-        st.session_state['qa_tags'] = [t for t in st.session_state['qa_tags'] if t in tags]
-    tag_sel = st.multiselect("Tag", tags, key='qa_tags', placeholder="nessuno")
-    new_tag = clean_tag(st.text_input("Nuovo tag", key='qa_tag_new', placeholder="opzionale, es. vacanze"))
-    final_tags = list(tag_sel) + ([new_tag] if new_tag and new_tag not in tag_sel else [])
+    desc = st.text_input("Descrizione", key='qa_desc', placeholder="il dettaglio, es. Cuffie Sony per Cri")
+    final_tags = tag_picker(dm, category, desc, date)
 
     acc_opts = sorted(accounts, key=lambda a: a != (st.session_state.get('last_wallet') or main)) + [NEW_ACC]
     if st.session_state.get('qa_acc') not in acc_opts:
@@ -148,7 +225,6 @@ def render_quick_add(dm):
     else:
         account = acc_sel
 
-    desc = st.text_input("Descrizione", key='qa_desc', placeholder="opzionale, es. Coop")
     nec = st.radio("Necessità", list(NEC), key='qa_nec', horizontal=True) or "Automatica"
 
     errors, suspicious = check_entry(amount, date, '' if cat_sel == NEW_CAT and not category else
@@ -179,6 +255,7 @@ def render_quick_add(dm):
         except Exception as e:
             st.error(f"Errore: {e}")
             return
+        _save_new_tag_type(dm, final_tags)
         st.session_state['last_wallet'] = account
         st.toast(f"{kind} aggiunta: €{amount:,.2f} su {account}")
         _reset_after_save()

@@ -1334,6 +1334,14 @@ class DataManager:
             except Exception:
                 already = set()
 
+        def _with_event(tags, e):
+            # evento in corso (es. viaggio): si aggiunge anche alle spese dal telefono
+            try:
+                from src.tag_suggest import with_active_event
+                return with_active_event(tags, self.rules_engine.rules, pd.to_datetime(e.get("date")).date())
+            except Exception:
+                return tags
+
         inserted = 0
         for e in entries:
             eid = str(e.get("id") or uuid.uuid4())
@@ -1347,7 +1355,7 @@ class DataManager:
                     category=e.get("category") or "Generale",
                     account=e.get("account") or (self.get_main_wallet() or "Contanti"),
                     description=e.get("description") or "",
-                    tags=list(e.get("tags") or []),
+                    tags=_with_event(list(e.get("tags") or []), e),
                     necessity=e.get("necessity") or None,
                     source="quick_mobile",
                     tx_id=eid,

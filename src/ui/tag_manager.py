@@ -77,6 +77,8 @@ def render_tag_manager(data_manager: DataManager):
     st.divider()
     
     # Properties Table
+    _active_event_editor(data_manager, all_tags)
+    st.divider()
     _types_editor(data_manager, tag_counts)
 
 
@@ -106,5 +108,42 @@ def _types_editor(dm, tag_counts):
         tt.update(changed)
         rules['tag_types'] = tt
         rules.pop('event_tags', None)
+        dm.rules_engine.save_rules(rules)
+        st.rerun()
+
+
+def _active_event_editor(dm, all_tags):
+    import datetime
+    from src.tag_suggest import active_event, similar_tags
+    from src.tag_types import tag_types
+    from src.utils import clean_tags
+    rules = dm.rules_engine.rules
+    cur = active_event(rules)
+    st.subheader("Evento in corso")
+    st.caption("Durante un viaggio o un evento (matrimonio, trasloco…) imposta qui il suo tag: verrà aggiunto da solo "
+               "a tutte le spese che segni (barra laterale, pagina Inserisci e telefono) fino alla data di fine. "
+               "Il tag diventa di tipo 'evento', così lo trovi a parte nelle Previsioni.")
+    if cur:
+        until = (rules.get('active_event') or {}).get('until')
+        st.success(f"Attivo: **#{cur}**" + (f" fino al {datetime.date.fromisoformat(str(until)):%d/%m/%Y}" if until else ""))
+        if st.button("Termina evento", key='ev_stop'):
+            rules.pop('active_event', None)
+            dm.rules_engine.save_rules(rules)
+            st.rerun()
+        return
+    c1, c2, c3 = st.columns([3, 2, 1])
+    name = clean_tags([c1.text_input("Tag dell'evento", placeholder="es. viaggiogiappone", key='ev_tag')] )
+    name = name[0] if name else ''
+    until = c2.date_input("Fino al", datetime.date.today() + datetime.timedelta(days=7), key='ev_until',
+                          format="DD/MM/YYYY")
+    sim = similar_tags(name, set(all_tags)) if name and name not in all_tags else []
+    if sim:
+        st.caption("Simili già esistenti: " + ", ".join(f"#{x}" for x in sim) + " — se è lo stesso usa quello.")
+    if c3.button("Avvia", key='ev_start', disabled=not name):
+        rules['active_event'] = {'tag': name, 'until': until.isoformat()}
+        tt = dict(rules.get('tag_types') or {})
+        if tag_types(rules).get(name) != 'evento':
+            tt[name] = 'evento'
+        rules['tag_types'] = tt
         dm.rules_engine.save_rules(rules)
         st.rerun()

@@ -67,7 +67,8 @@ def render_quick_entry(dm):
     st.header("Inserisci movimenti")
     st.caption("Compila la tabella come un foglio di calcolo (Tab per spostarti, Invio per confermare la cella): "
                "una riga per spesa. Le scorciatoie aggiungono una riga già compilata. Categoria, tag e "
-               "necessità lasciati vuoti li completano le regole. Alla fine premi **Salva**.")
+               "necessità lasciati vuoti li completano le regole; i tag esistenti scritti nella descrizione "
+               "(es. 'regalo natale cri') e l'evento in corso si aggiungono da soli. Alla fine premi **Salva**.")
 
     accounts = dm.get_unique_accounts(include_archived=False)
     main = dm.get_main_wallet()
@@ -135,7 +136,13 @@ def render_quick_entry(dm):
     if c1.button(f"Salva {len(txs)} moviment{'o' if len(txs) == 1 else 'i'}" + (f" (spese €{tot:,.2f})" if tot else ""),
                  type="primary", disabled=not txs or bool(errors), width='stretch'):
         saved = 0
+        from src.tag_suggest import suggest_from_text, with_active_event
+        from src.tag_types import tag_types
+        types = tag_types(dm.rules_engine.rules)
         for t in txs:
+            # tag letti dalla descrizione + evento in corso
+            t['tags'] = list(dict.fromkeys(t['tags'] + suggest_from_text(t['description'], tags, types)))
+            t['tags'] = with_active_event(t['tags'], dm.rules_engine.rules, t['date'])
             dm.add_transaction(date=t['date'], amount=t['amount'], ttype=t['ttype'], category=t['category'] or 'Generale',
                                account=t['account'], description=t['description'], tags=t['tags'])
             saved += 1
