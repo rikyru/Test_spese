@@ -88,7 +88,7 @@ page = st.sidebar.radio("Sezione", ["Home", "Inserisci", "Movimenti", "Ricorrent
 
 # If there's an active search, force Transactions page
 if global_search:
-    page = "Transactions"
+    page = "Movimenti"
 
 st.sidebar.divider()
 

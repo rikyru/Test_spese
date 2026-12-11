@@ -310,3 +310,15 @@ def test_tags_by_type():
     assert b['totale'] == 80 and b['volte'] == 3 and b['ultimi_12_mesi'] == 70
     assert round(b['quota']) == 70 and 'pizza' not in set(s['tag'])
     assert years.loc['bennet', 2025] == 10
+
+
+def test_search_mask():
+    from src.insights import search_mask
+    df = pd.DataFrame({'description': ['Fiori Vale', 'Fiori Cri', '', 'Pizza'],
+                       'category': ['Regali', 'Regali', 'Regali', 'Mangiare e Bere'],
+                       'tags': [['compleanno'], ['cri'], ['fiori', 'cri'], []]})
+    assert list(search_mask(df, 'fiori')) == [True, True, True, False]
+    assert list(search_mask(df, 'fiori -cri')) == [True, False, False, False]
+    assert list(search_mask(df, '#cri')) == [False, True, True, False]
+    assert list(search_mask(df, 'REGALI compleanno')) == [True, False, False, False]
+    assert search_mask(df, '  ').all()

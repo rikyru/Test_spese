@@ -414,3 +414,31 @@ def tags_by_type(df, types, kind, today=None):
     out = out.sort_values(['ultimi_12_mesi', 'totale'], ascending=False).reset_index().rename(columns={'tags': 'tag'})
     years = x.pivot_table(index='tags', columns=x['date'].dt.year, values='abs', aggfunc='sum', fill_value=0.0)
     return out, years
+
+
+# --------------------------------------------------------------------------
+# RICERCA LIBERA
+# --------------------------------------------------------------------------
+def search_mask(df, query):
+    """Righe che contengono TUTTE le parole della ricerca in descrizione, descrizione
+    originale, note, categoria o tag (maiuscole ignorate). Una parola che inizia con
+    '-' esclude: "fiori -cri" = fiori ma non per Cri. Un tag si cerca anche con '#'."""
+    words = [w for w in str(query or '').lower().split() if w.strip('-#')]
+    if not words:
+        return pd.Series(True, index=df.index)
+
+    def _tags(t):
+        return ' '.join('#' + str(x).lower() for x in (t.tolist() if hasattr(t, 'tolist') else (t or [])))
+    text = pd.Series('', index=df.index)
+    for c in ('description', 'original_description', 'notes', 'category'):
+        if c in df:
+            text = text + ' ' + df[c].fillna('').astype(str).str.lower()
+    if 'tags' in df:
+        text = text + ' ' + df['tags'].apply(_tags)
+    mask = pd.Series(True, index=df.index)
+    for w in words:
+        neg = w.startswith('-')
+        w = w.lstrip('-')
+        hit = text.str.contains(w, regex=False)
+        mask &= ~hit if neg else hit
+    return mask

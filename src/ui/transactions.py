@@ -20,7 +20,9 @@ def render_transactions(data_manager: DataManager):
         col1, col2, col3 = st.columns(3)
         # Pre-fill from global search if set
         default_search = st.session_state.get('global_search', '')
-        search = col1.text_input("Search Description", value=default_search)
+        search = col1.text_input("Cerca", value=default_search, placeholder="es. fiori -cri, #natale, regalo",
+                                 help="Cerca in descrizione, categoria, note e tag. Più parole = tutte presenti; "
+                                      "'-parola' esclude; '#tag' cerca un tag.")
         category_filter = col2.multiselect("Filter Category", options=sorted(df['category'].dropna().unique()))
 
         all_tags = set()
@@ -48,7 +50,8 @@ def render_transactions(data_manager: DataManager):
         # Apply filters
         filtered_df = df.copy()
         if search:
-            filtered_df = filtered_df[filtered_df['description'].str.contains(search, case=False, na=False)]
+            from src.insights import search_mask
+            filtered_df = filtered_df[search_mask(filtered_df, search)]
         if category_filter:
             filtered_df = filtered_df[filtered_df['category'].isin(category_filter)]
         if tag_filter:
@@ -72,6 +75,8 @@ def render_transactions(data_manager: DataManager):
         ]
 
         st.caption(f"{len(filtered_df):,} movimenti su {len(df):,}")
+        if search or category_filter or tag_filter:
+            _summary(filtered_df, search)
 
         # ── Export ─────────────────────────────────────────────────────────────
         csv_bytes = filtered_df.drop(columns=['id'], errors='ignore').to_csv(index=False).encode('utf-8')
@@ -258,3 +263,32 @@ def render_transactions(data_manager: DataManager):
         st.error(f"Errore nel caricamento dei movimenti: {e}")
         import traceback
         st.text(traceback.format_exc())
+
+
+def _summary(fdf, search):
+    """Totali dei movimenti trovati: quanto hai speso, quante volte, quando e dove."""
+    from src.metrics import real_expenses, real_income
+    exp = real_expenses(fdf)
+    inc = real_income(fdf)
+    if exp.empty and inc.empty:
+        return
+    with st.container(border=True):
+        tot = float(exp['amount'].abs().sum())
+        c = st.columns(4)
+        c[0].metric("Speso", f"€{tot:,.2f}")
+        c[1].metric("Volte", f"{len(exp)}")
+        c[2].metric("Media per volta", f"€{tot / len(exp):,.2f}" if len(exp) else "–")
+        if not exp.empty:
+            d = pd.to_datetime(exp['date'])
+            months = max((d.max().to_period('M') - d.min().to_period('M')).n + 1, 1)
+            c[3].metric("Al mese", f"€{tot / months:,.0f}", help=f"Su {months} mesi, dal {d.min():%m/%Y} al {d.max():%m/%Y}")
+        if not inc.empty:
+            st.caption(f"Entrate trovate: €{inc['amount'].sum():,.2f} ({len(inc)}) · netto €{inc['amount'].sum() - tot:,.2f}")
+        if not exp.empty:
+            e = exp.assign(abs=exp['amount'].abs(), anno=pd.to_datetime(exp['date']).dt.year)
+            a, b = st.columns(2)
+            by_y = e.groupby('anno')['abs'].agg(['sum', 'count'])
+            a.markdown("**Per anno**  \n" + "  \n".join(f"{y}: €{r['sum']:,.0f} ({int(r['count'])} volte)"
+                                                      for y, r in by_y.iterrows()))
+            by_c = e.groupby('category')['abs'].sum().sort_values(ascending=False).head(5)
+            b.markdown("**Per categoria**  \n" + "  \n".join(f"{k}: €{v:,.0f}" for k, v in by_c.items()))
