@@ -245,3 +245,18 @@ def split_income(inc_df):
     cat = inc_df['category'].astype('string').fillna('').str.strip().str.lower()
     extra = cat.isin(EXTRAORDINARY_INCOME_CATS)
     return inc_df[~extra], inc_df[extra]
+
+
+def typical_variable(df, today=None, window=AVG_WINDOW_MONTHS):
+    """Spesa VARIABILE (esclusi i movimenti generati dalle ricorrenti) di un mese
+    normale: mediana degli ultimi `window` mesi completi, più 10° e 90° percentile.
+    Stessa base di Home e Previsioni. Ritorna (mediana, basso, alto)."""
+    today = pd.Timestamp(today or pd.Timestamp.today()).normalize()
+    hist = df[pd.to_datetime(df['date']) <= today]
+    exp = real_expenses(hist)
+    if 'source_file' in exp:
+        exp = exp[exp['source_file'] != 'Recurring']
+    m = monthly_totals(exp, 'expense', ref_df=hist).tail(window)
+    if not len(m):
+        return 0.0, 0.0, 0.0
+    return float(m.median()), float(m.quantile(0.1)), float(m.quantile(0.9))

@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import datetime
 import calendar
 from src.rules_engine import RulesEngine
-from src.metrics import real_income, real_expenses, comparable_prev_month, monthly_totals
+from src.metrics import real_income, real_expenses, comparable_prev_month, typical_variable
 from src.ui.wants_envelope import render_wants_envelope
 from src.ui.installments_panel import render_installments_panel
 from src.ui.money_overview import render_money_overview
@@ -135,21 +135,20 @@ def render_dashboard(data_manager):
             from src.insights import month_commitments, month_outlook
             commits = month_commitments(data_manager, df[df['account'].isin(account_filter)] if account_filter else df)
             hist = df[df['date'] <= pd.Timestamp(today)]
-            all_exp = real_expenses(hist)
-            var_exp = all_exp[all_exp['source_file'] != 'Recurring'] if 'source_file' in all_exp else all_exp
             sal = real_income(hist)
             sal = sal[sal['category'] == 'Stipendio']
             typ_salary = float(sal.groupby(sal['date'].dt.to_period('M'))['amount'].sum().tail(6).median()) \
                 if not sal.empty else 0.0
             # Variabile di un mese "normale": mediana degli ultimi 12 mesi (la media è gonfiata
             # dai mesi con viaggi/regali grossi)
-            var_m = monthly_totals(var_exp, 'expense', ref_df=hist).tail(12)
-            typ_var = float(var_m.median()) if len(var_m) else 0.0
-            o = month_outlook(filtered_df, commits, typ_var, typ_salary)
+            typ_var = typical_variable(hist)[0]   # stessa base delle Previsioni
+            from src.metrics import thirteenth_estimate
+            o = month_outlook(filtered_df, commits, typ_var, typ_salary, thirteenth=thirteenth_estimate(data_manager))
             r1.metric("Speso finora", f"€{o['speso']:,.0f}", delta=d_exp, delta_color="inverse")
             r2.metric("Entrate", f"€{o['entrate']:,.0f}", delta=d_inc,
-                      help=(f"Stipendio non ancora arrivato: conto €{o['stipendio_atteso']:,.0f} attesi."
-                            if o['stipendio_atteso'] else None))
+                      help=(f"Non ancora arrivati: conto €{o['stipendio_atteso']:,.0f} attesi"
+                            + (f" (di cui tredicesima €{o['tredicesima_attesa']:,.0f})" if o['tredicesima_attesa'] else "")
+                            + "." if o['stipendio_atteso'] else None))
             r3.metric("Disponibile fino a fine mese", f"€{o['disponibile']:,.0f}",
                       help="Entrate (+ stipendio atteso) − speso finora − spese fisse ancora da pagare entro fine "
                            "mese (mutuo, ricorrenti, rate, bollette già registrate, spese in programma). "

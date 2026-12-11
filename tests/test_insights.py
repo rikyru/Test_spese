@@ -232,3 +232,36 @@ def test_already_bought_blocks_double_registration(dm):
     assert already_bought(dm, acc, 'SpaceX', 'SPCX', 50.0, d) == 'transfer'
     assert already_bought(dm, acc, 'SpaceX', 'SPCX', 20.0, d) == 'snapshot'
     assert already_bought(dm, acc, 'SpaceX', 'SPCX', 50.0, datetime.date(2026, 12, 4)) is None
+
+
+def test_forecast_months_uses_fixed_variable_and_13th():
+    from src.insights import forecast_months
+
+    class FakeDM:
+        def get_projected_recurring(self, end):
+            return pd.DataFrame({'name': ['Mutuo', 'Mutuo', 'Stipendio'], 'amount': [-390.0, -390.0, 2000.0],
+                                 'date': pd.to_datetime(['2026-11-28', '2026-12-28', '2026-12-10'])})
+
+        def get_planned(self):
+            return pd.DataFrame({'name': ['Bollo'], 'amount': [200.0], 'due_date': pd.to_datetime(['2027-01-15'])})
+
+    cur = {'stipendio_atteso': 0.0, 'impegni': 390.0, 'variabile_restante': 500.0, 'risparmio_previsto': 100.0}
+    fc = forecast_months(pd.DataFrame(), FakeDM(), months=3, today='2026-11-16', typical=(1000.0, 800.0, 1500.0),
+                         income=2300.0, thirteenth=1800.0, start_liquidity=5000.0, current=cur)
+    assert list(fc['fisse']) == [390.0, 390.0, 200.0]
+    assert fc['entrate'].iloc[1] == 2300.0 + 1800.0 and fc['entrate'].iloc[2] == 2300.0
+    assert fc['risparmio'].iloc[0] == -890.0                      # resto di novembre
+    assert fc['risparmio'].iloc[1] == 4100.0 - 390.0 - 1000.0
+    assert fc['liquidita'].iloc[-1] == 5000.0 + fc['risparmio'].sum()
+    assert (fc['risparmio_min'] <= fc['risparmio']).all() and (fc['risparmio'] <= fc['risparmio_max']).all()
+
+
+def test_month_outlook_expects_thirteenth_in_december():
+    from src.insights import month_outlook
+    df = pd.DataFrame({'date': pd.to_datetime(['2026-12-11']), 'amount': [2254.0], 'category': ['Stipendio'],
+                       'type': ['Income'], 'description': [''], 'source_file': ['csv'], 'account': ['C']})
+    empty = pd.DataFrame(columns=['voce', 'data', 'importo', 'tipo'])
+    o = month_outlook(df, empty, 1000.0, 2300.0, today='2026-12-12', thirteenth=2113.0)
+    assert o['stipendio_atteso'] == 2113.0 and o['tredicesima_attesa'] == 2113.0
+    df2 = pd.concat([df, df.assign(date=pd.Timestamp('2026-12-19'), amount=2113.0)])
+    assert month_outlook(df2, empty, 1000.0, 2300.0, today='2026-12-20', thirteenth=2113.0)['stipendio_atteso'] == 0.0

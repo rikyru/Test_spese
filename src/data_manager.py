@@ -4,7 +4,7 @@ import zipfile
 import json
 import os
 import uuid
-from .utils import clean_currency, normalize_tags
+from .utils import clean_currency, normalize_tags, clean_tags
 from .rules_engine import RulesEngine
 
 # Frequenze ricorrenti -> passo in mesi (Weekly gestito a parte)
@@ -343,6 +343,7 @@ class DataManager:
         # Se non specificato, il totale rate parte da quelle rimanenti (paid=0)
         if installments_total is None and installments is not None:
             installments_total = installments
+        tags = clean_tags(tags)
         self.con.execute("""
             INSERT INTO recurring_expenses (name, amount, category, account, frequency, next_date, description, tags, remaining_installments, end_date, installments_total)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -354,7 +355,9 @@ class DataManager:
         """
         if not kwargs:
             return
-            
+        if 'tags' in kwargs:
+            kwargs['tags'] = clean_tags(kwargs['tags'])
+
         set_parts = []
         values = []
         
@@ -588,6 +591,7 @@ class DataManager:
                 # Try to ensure it's a list
                 current_tags = list(raw_tags) if not isinstance(raw_tags, str) else [raw_tags]
             
+            current_tags = clean_tags(current_tags)
             # Add 'Recurring' tag if not present
             if 'Recurring' not in current_tags:
                 current_tags.append('Recurring')
@@ -1202,9 +1206,7 @@ class DataManager:
           - necessity: if None ("Auto") it is derived from the final category and
             tags via the necessity rules; an explicit 'Need'/'Want' is kept.
         """
-        if tags is None:
-            tags = []
-        tags = list(tags)
+        tags = clean_tags(tags)
         amt = abs(float(amount))
         if ttype == 'Expense':
             amt = -amt

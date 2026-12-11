@@ -90,3 +90,10 @@ class TestNormalizeTags:
         result = normalize_tags(["#amazon", "netflix"])
         assert "amazon" in result
         assert "netflix" in result
+
+
+def test_clean_tags_unifies_case():
+    from src.utils import clean_tags
+    assert clean_tags(['Mutuo', 'mutuo', '#Casa']) == ['casa', 'mutuo']
+    assert clean_tags(['Mutuo', 'Recurring']) == ['mutuo', 'Recurring']
+    assert clean_tags(None) == []

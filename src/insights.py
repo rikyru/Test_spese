@@ -195,7 +195,8 @@ def month_commitments(dm, df, today=None):
     return out.sort_values('data').reset_index(drop=True)
 
 
-def month_outlook(df, commitments, typical_variable, typical_salary, today=None, salary_category='Stipendio'):
+def month_outlook(df, commitments, typical_variable, typical_salary, today=None, salary_category='Stipendio',
+                  thirteenth=0.0):
     """Il mese in corso con gli impegni noti. Ritorna dict con:
     entrate, speso, impegni, stipendio_atteso (se lo stipendio non è ancora arrivato),
     disponibile (= entrate + stipendio atteso − speso − impegni),
@@ -212,6 +213,12 @@ def month_outlook(df, commitments, typical_variable, typical_salary, today=None,
     entrate = float(inc['amount'].sum())
     speso = float(exp['amount'].abs().sum())
     stip_atteso = 0.0 if (inc['category'] == salary_category).any() else float(typical_salary or 0.0)
+    # A dicembre arriva anche la tredicesima (di solito a metà mese, come secondo accredito
+    # in categoria stipendio): finché non c'è, si conta come attesa
+    tred_attesa = 0.0
+    if today.month == 12 and thirteenth and (inc['category'] == salary_category).sum() < 2:
+        tred_attesa = float(thirteenth)
+    stip_atteso += tred_attesa
     impegni = float(commitments['importo'].sum()) if not commitments.empty else 0.0
     var_spent = float(exp[exp.get('source_file', pd.Series(index=exp.index, dtype=object)) != 'Recurring']['amount']
                       .abs().sum()) if not exp.empty else 0.0
@@ -222,6 +229,67 @@ def month_outlook(df, commitments, typical_variable, typical_salary, today=None,
     var_rest = float(typical_variable or 0.0) * days_left / days_in_month
     disponibile = entrate + stip_atteso - speso - impegni
     return {'entrate': entrate, 'speso': speso, 'impegni': impegni, 'stipendio_atteso': stip_atteso,
+            'tredicesima_attesa': tred_attesa,
             'disponibile': disponibile, 'variabile_restante': var_rest, 'variabile_speso': var_spent,
             'giorni_rimasti': days_left,
             'risparmio_previsto': disponibile - var_rest}
+
+
+# --------------------------------------------------------------------------
+# PROSSIMI MESI (stesso modello della Home)
+# --------------------------------------------------------------------------
+def forecast_months(df, dm, months=6, today=None, typical=None, income=None, thirteenth=0.0,
+                    start_liquidity=0.0, current=None):
+    """Mese per mese, da quello in corso per `months` mesi:
+    entrate attese (entrata tipica, + tredicesima a dicembre), spese fisse note
+    (ricorrenti e rate esatte + spese in programma), spese variabili tipiche
+    (mediana, con intervallo basso–alto), risparmio previsto e liquidità a fine mese.
+    `typical` = (mediana, basso, alto) della variabile; `current` = month_outlook del
+    mese in corso (per il mese in corso si usa quello: stessi numeri della Home)."""
+    import datetime
+    today = pd.Timestamp(today or datetime.date.today()).normalize()
+    med, low, high = typical or (0.0, 0.0, 0.0)
+    first = today.to_period('M')
+    last = first + (months - 1)
+    end = last.to_timestamp(how='end').normalize()
+    fixed = {}
+    try:
+        pr = dm.get_projected_recurring(end.date())
+        pr = pr[(pr['amount'] < 0) & (pd.to_datetime(pr['date']) > today)]
+        for _, r in pr.iterrows():
+            p = pd.Timestamp(r['date']).to_period('M')
+            fixed.setdefault(p, []).append((r['name'], abs(float(r['amount']))))
+    except Exception:
+        pass
+    try:
+        pl = dm.get_planned()
+        pl = pl[(pd.to_datetime(pl['due_date']) > today) & (pd.to_datetime(pl['due_date']) <= end)]
+        for _, r in pl.iterrows():
+            p = pd.Timestamp(r['due_date']).to_period('M')
+            fixed.setdefault(p, []).append((r['name'] + ' (in programma)', abs(float(r['amount']))))
+    except Exception:
+        pass
+    rows, liq = [], float(start_liquidity)
+    for i in range(months):
+        p = first + i
+        if i == 0 and current is not None:
+            # resto del mese in corso, come in Home
+            entr = current['stipendio_atteso']
+            fix = current['impegni']
+            share = current['variabile_restante'] / med if med else 0.0
+            var, vlo, vhi = current['variabile_restante'], low * share, high * share
+            voci = []
+        else:
+            entr = float(income or 0.0) + (thirteenth if p.month == 12 else 0.0)
+            voci = fixed.get(p, [])
+            fix = sum(a for _, a in voci)
+            var, vlo, vhi = med, low, high
+        net = entr - fix - var
+        liq += net
+        rows.append({'mese': p, 'entrate': entr, 'fisse': fix, 'variabili': var,
+                     'risparmio': net, 'risparmio_min': entr - fix - vhi, 'risparmio_max': entr - fix - vlo,
+                     'liquidita': liq, 'voci': voci, 'in_corso': i == 0 and current is not None})
+    out = pd.DataFrame(rows)
+    out['liquidita_min'] = start_liquidity + out['risparmio_min'].cumsum()
+    out['liquidita_max'] = start_liquidity + out['risparmio_max'].cumsum()
+    return out

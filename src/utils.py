@@ -75,3 +75,11 @@ def normalize_tags(tags_list):
             parts = t.replace('#', '').replace(',', ' ').split()
             final_tags.extend([p.lower() for p in parts])
     return sorted(list(set(final_tags)))
+
+
+def clean_tags(tags):
+    """Tag utente in minuscolo e senza doppioni (Mutuo = mutuo); il tag tecnico
+    'Recurring' resta com'è."""
+    tags = [str(t) for t in (tags.tolist() if hasattr(tags, 'tolist') else (tags or []))]
+    keep = ['Recurring'] if 'Recurring' in tags else []
+    return normalize_tags([t for t in tags if t != 'Recurring']) + keep

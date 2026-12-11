@@ -1,3 +1,4 @@
+from src.utils import clean_tags
 import streamlit as st
 import pandas as pd
 from src.data_manager import DataManager
@@ -168,7 +169,7 @@ def render_transactions(data_manager: DataManager):
                         SET date=?, amount=?, type=?, category=?, description=?, necessity=?, tags=?, notes=?
                         WHERE id=?
                     """
-                    data_manager.con.execute(q, [row['date_new'], r_amt, row['type_new'], row['category_new'], row['description_new'], row['necessity_new'], row['tags_new'], notes_val, row['id']])
+                    data_manager.con.execute(q, [row['date_new'], r_amt, row['type_new'], row['category_new'], row['description_new'], row['necessity_new'], clean_tags(row['tags_new']), notes_val, row['id']])
                     changes_count += 1
 
                 if changes_count > 0:
