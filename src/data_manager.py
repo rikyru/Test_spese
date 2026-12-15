@@ -879,7 +879,11 @@ class DataManager:
         # "INSERT INTO transactions SELECT ..., uuid() FROM df"
         # We need to list columns explicitly to match.
         
-        self.con.execute("INSERT INTO transactions (date, amount, currency, account, category, tags, description, type, source_file, original_description, necessity, id) SELECT date, amount, currency, account, category, tags, description, type, source_file, original_description, necessity, uuid() FROM df")
+        if 'notes' not in df.columns:
+            df['notes'] = None
+        df['notes'] = df['notes'].astype(object).where(df['notes'].notna(), None)
+
+        self.con.execute("INSERT INTO transactions (date, amount, currency, account, category, tags, description, type, source_file, original_description, necessity, notes, id) SELECT date, amount, currency, account, category, tags, description, type, source_file, original_description, necessity, CAST(notes AS VARCHAR), uuid() FROM df")
 
     def get_tag_category_inconsistencies(self):
         """

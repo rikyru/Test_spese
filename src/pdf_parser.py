@@ -2,6 +2,7 @@ import pdfplumber
 import re
 import datetime
 from src.utils import clean_currency
+from src.ev_split import parse_octopus_luce
 
 class PDFParser:
     def extract_bill_data(self, pdf_file):
@@ -14,6 +15,8 @@ class PDFParser:
                 # Usually bill summary is on first page
                 if len(pdf.pages) > 0:
                     text = pdf.pages[0].extract_text()
+                # Octopus: il totale da pagare e' a pagina 2
+                first_pages = "\n".join((p.extract_text() or "") for p in pdf.pages[:2])
         except Exception as e:
             return {"error": f"Failed to read PDF: {e}"}
 
@@ -88,7 +91,13 @@ class PDFParser:
         if amounts:
             amount = max(amounts)
             
+        octopus = parse_octopus_luce(first_pages)
+        if octopus:
+            bill_type = "Luce"
+            amount = octopus["totale"]
+
         return {
+            "octopus": octopus,
             "date": bill_date,
             "amount": -abs(amount), # Expense is negative
             "type": "Expense",
