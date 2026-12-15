@@ -4,6 +4,7 @@ import pandas as pd
 import json
 from src.data_manager import DataManager
 from src.pdf_parser import PDFParser
+from src import ev_split
 from src.ocr_engine import OCREngine
 from src.ui.styling import get_chart_colors
 
@@ -170,7 +171,30 @@ def render_importer(data_manager: DataManager):
                 st.error(data["error"])
             else:
                 st.success(f"Rilevata bolletta: {data.get('bill_type')}")
-                
+
+                # Bolletta luce Octopus: quota ricarica Golf da Home Assistant
+                octo = data.get('octopus')
+                share = None
+                if octo:
+                    if st.session_state.get('ev_share_pdf') != pdf_file.name:
+                        try:
+                            st.session_state.ev_share = ev_split.golf_share(ev_split.fetch_golf_daily(), octo)
+                        except ev_split.EVSplitError as e:
+                            st.session_state.ev_share = {'errore': str(e)}
+                        st.session_state.ev_share_pdf = pdf_file.name
+                    share = st.session_state.ev_share
+                    if 'errore' in share:
+                        st.warning(f"Quota Golf non calcolata: {share['errore']}. Puoi inserirla a mano.")
+                        share = {'golf_kwh': 0.0, 'prezzo': round(octo['totale'] / octo['kwh'], 4) if octo['kwh'] else 0.0,
+                                 'quota': 0.0, 'mancanti': []}
+                    else:
+                        st.info(f"{octo['numero']}: {octo['kwh']:.0f} kWh, {octo['totale']:.2f} €. "
+                                f"Ricarica Golf: {share['golf_kwh']} kWh × {share['prezzo']:.4f} €/kWh = "
+                                f"**{share['quota']:.2f} €** (non divisa).")
+                    if share['mancanti']:
+                        st.warning(f"Home Assistant non ha ancora i dati di {len(share['mancanti'])} giorni del periodo "
+                                   f"(dal {share['mancanti'][0]:%d/%m}): la quota è sottostimata.")
+
                 with st.form("bill_confirm_form"):
                     col1, col2 = st.columns(2)
                     b_date = col1.date_input("Date", data.get('date'))
@@ -195,32 +219,40 @@ def render_importer(data_manager: DataManager):
                     
                     # Tags
                     b_tags = st.text_input("Tag (separati da virgola)", ", ".join(data.get('tags', [])))
-                    
+
+                    ev_on, ev_quota = False, 0.0
+                    if octo:
+                        ev_on = st.checkbox(f"Separa la ricarica Golf ({ev_split.EV_CATEGORY}, non divisa)", value=True)
+                        ev_quota = st.number_input("Quota ricarica Golf (€)", min_value=0.0, value=float(share['quota']),
+                                                   step=0.01)
+
                     submitted = st.form_submit_button("Registra la bolletta")
                     
                     if submitted:
                         # Prepare row
                         final_tags = [t.strip() for t in b_tags.split(',') if t.strip()]
                         
-                        new_row = pd.DataFrame([{
-                            'date': pd.to_datetime(b_date),
-                            'amount': -abs(b_amount), # Ensure negative
-                            'currency': 'EUR',
-                            'account': b_account,
-                            'category': b_cat,
-                            'tags': final_tags,
-                            'description': b_desc,
-                            'type': 'Expense',
-                            'source_file': 'pdf_import',
-                            'original_description': b_desc,
-                            'necessity': 'Need'
-                        }])
+                        base = {'date': pd.to_datetime(b_date), 'currency': 'EUR', 'account': b_account,
+                                'type': 'Expense', 'source_file': 'pdf_import', 'necessity': 'Need'}
+                        rows = [{**base, 'amount': -abs(b_amount), 'category': b_cat, 'tags': final_tags,
+                                 'description': b_desc, 'original_description': b_desc}]
+                        if ev_on and ev_quota > 0:
+                            luce_amt, ev_amt = ev_split.split_amounts(abs(b_amount), ev_quota)
+                            golf_kwh = share['golf_kwh'] if abs(ev_amt - share['quota']) < 0.005 else \
+                                round(ev_amt / share['prezzo'], 1) if share['prezzo'] else 0.0
+                            note = ev_split.note_text(octo, golf_kwh, share['prezzo'], ev_amt)
+                            rows[0].update(amount=-luce_amt, notes=note)
+                            rows.append({**base, 'amount': -ev_amt, 'category': ev_split.EV_CATEGORY,
+                                         'tags': list(ev_split.EV_TAGS), 'description': ev_split.EV_DESCRIPTION,
+                                         'original_description': ev_split.EV_DESCRIPTION, 'notes': note})
+                        new_row = pd.DataFrame(rows)
                         
                         try:
                             data_manager._process_and_insert(new_row, 'pdf_import')
                             st.toast("Bill Imported Successfully!", icon="📄")
                             # Clear state
                             del st.session_state.bill_data
+                            st.session_state.pop('ev_share_pdf', None)
                             st.rerun()
                         except Exception as e:
                             st.error(f"Errore nel salvataggio: {e}")
