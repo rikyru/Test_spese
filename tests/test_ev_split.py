@@ -127,7 +127,7 @@ class TestInsertKeepsNotes:
             MockRules.return_value = eng
             dm = DataManager(db_path=str(tmp_path / "t.duckdb"))
         row = pd.DataFrame([{'date': pd.Timestamp('2026-12-07'), 'amount': -43.55, 'currency': 'EUR', 'account': 'C',
-                             'category': 'Trasporti', 'tags': ['ricarica_ev'], 'description': 'Ricarica EV Golf',
+                             'category': 'Trasporti', 'tags': ['ricaricaev'], 'description': 'Ricarica EV Golf',
                              'type': 'Expense', 'necessity': 'Need', 'notes': 'nota di prova'}])
         dm._process_and_insert(row, 'pdf_import')
         plain = row.drop(columns=['notes']).assign(description='senza nota')

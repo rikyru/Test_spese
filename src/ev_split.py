@@ -3,7 +3,7 @@ Quota ricarica Golf nelle bollette luce Octopus.
 
 La bolletta luce si divide in due movimenti:
 - "Bolletta Luce" (Fatture, tag luce): totale meno quota Golf, divisa col partner come prima;
-- "Ricarica EV Golf" (Trasporti, tag ricarica_ev/golf): la quota Golf, non divisa.
+- "Ricarica EV Golf" (Trasporti, tag ricaricaev/golf): la quota Golf, non divisa.
 
 I kWh Golf giorno per giorno li calcola Home Assistant (sensor.quota_golf_giornaliera:
 contatore Octopus meno Shelly dell'appartamento meno consumo base della cantina).
@@ -17,7 +17,7 @@ import urllib.request
 
 SENSOR = "sensor.quota_golf_giornaliera"
 EV_CATEGORY = "Trasporti"
-EV_TAGS = ["ricarica_ev", "golf"]
+EV_TAGS = ["ricaricaev", "golf"]
 EV_DESCRIPTION = "Ricarica EV Golf"
 
 
